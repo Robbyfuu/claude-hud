@@ -102,7 +102,8 @@ export async function main(): Promise<void> {
       transcript,
       ...(display.showConfigCounts || isPanel ? countConfigs(stdin.cwd) : NO_COUNTS),
       costTotals: display.showDailyCost || display.showWeeklyCost
-        ? getCostTotals(stdin, { allowRoutedCost: display.showRoutedCost, sevenDayResetAt: usageData?.sevenDayResetAt ?? null })
+        ? getCostTotals(stdin, { allowRoutedCost: display.showRoutedCost, sevenDayResetAt: usageData?.sevenDayResetAt ?? null,
+          weeklyCostPeriod: display.weeklyCostPeriod })
         : null,
       outputSpeed: display.showSpeed ? getOutputSpeed(stdin, getHomeDir()) : null,
       gitStatus,
