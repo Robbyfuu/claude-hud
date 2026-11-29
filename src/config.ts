@@ -62,6 +62,7 @@ const FIRST_LINE_SEGMENTS = [
   'cost',
   'speed',
   'auth',
+  'compactions',
 ] as const;
 
 export type LineLayoutType = typeof LINE_LAYOUTS[number];
