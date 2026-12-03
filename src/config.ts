@@ -12,7 +12,7 @@ const MAX_CONFIG_FILE_BYTES = 64 * 1024;
 const MAX_CONFIG_NESTING_DEPTH = 8;
 const UNSAFE_CONFIG_KEYS = new Set(['__proto__', 'prototype', 'constructor']);
 
-const LANGUAGES = ['en', 'es', 'zh', 'zh-Hans', 'zh-Hant', 'zh-TW'] as const satisfies readonly Language[];
+const LANGUAGES = ['en', 'es', 'zh', 'zh-Hans', 'zh-Hant', 'zh-TW', 'pt-BR'] as const satisfies readonly Language[];
 const LINE_LAYOUTS = ['compact', 'expanded', 'panel'] as const;
 const PANEL_ICONS = ['nerd', 'none'] as const;
 const PATH_LEVELS = [1, 2, 3, 'full'] as const;
