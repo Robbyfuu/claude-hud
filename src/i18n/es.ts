@@ -15,6 +15,7 @@ export const es: Messages = {
   "label.today": "Hoy",
   "label.week": "Semana",
   "label.tokens": "Tokens",
+  "label.lastTurn": "Último turno",
   "label.sessionStarted": "Inicio",
   "label.lastReply": "Última respuesta",
   "label.advisor": "Asesor",

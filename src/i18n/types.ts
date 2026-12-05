@@ -14,6 +14,7 @@ export type MessageKey =
   | "label.today"
   | "label.week"
   | "label.tokens"
+  | "label.lastTurn"
   | "label.sessionStarted"
   | "label.lastReply"
   | "label.advisor"

@@ -182,6 +182,7 @@ export interface HudConfig {
     showPromptCache: boolean;
     showCacheHitRate: boolean;
     showSessionTokens: boolean;
+    showLastTurnTokens: boolean;
     showOutputStyle: boolean;
     showSessionStartDate: boolean;
     showLastResponseAt: boolean;
@@ -292,6 +293,7 @@ export const DEFAULT_CONFIG: HudConfig = {
     showPromptCache: false,
     showCacheHitRate: false,
     showSessionTokens: false,
+    showLastTurnTokens: false,
     showOutputStyle: false,
     showSessionStartDate: false,
     showLastResponseAt: false,

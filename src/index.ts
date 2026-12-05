@@ -32,7 +32,7 @@ function needsTranscript(config: HudConfig, stdin: StdinData): boolean {
   const d = config.display;
   return config.lineLayout === "panel"
     || d.showTools || d.showSkills || d.showMcp || d.showAgents || d.showTodos
-    || d.showConfigCounts || d.showSessionTokens || d.showCompactions || d.showAdvisor
+    || d.showConfigCounts || d.showSessionTokens || d.showLastTurnTokens || d.showCompactions || d.showAdvisor
     || d.showSessionStartDate || d.showLastResponseAt || d.showEffortLevel
     || d.modelSource !== "stdin"
     || isContextUnreported(stdin);

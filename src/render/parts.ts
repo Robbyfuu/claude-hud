@@ -9,6 +9,7 @@ import { formatTokens } from '../utils/format.js';
 import { getFileHref, safeHyperlink } from '../utils/hyperlinks.js';
 import { displayLabel, sanitizeDisplayText } from '../utils/sanitize.js';
 import { truncateString } from '../utils/truncate.js';
+import type { SessionTokenUsage } from '../types.js';
 import type { Frame, Layout } from './frame.js';
 import { custom, dim, label, model as modelColor, project as projectColor } from './colors.js';
 import { claudeCodeVersion, effort, sessionCostUsd, sessionDuration, sessionName } from './derive.js';
@@ -205,16 +206,28 @@ export function configCountParts(f: Frame, mcpSuffix = ''): string[] {
   ].filter((part): part is string => part !== null);
 }
 
-/** `Tokens 262k (in: 6k, out: 2k, cache: 254k)` from the transcript's session totals. */
+const totalTokens = (tokens: SessionTokenUsage): number =>
+  tokens.inputTokens + tokens.outputTokens + tokens.cacheCreationTokens + tokens.cacheReadTokens;
+
+/**
+ * `Tokens 262k (in: 6k, out: 2k, cache: 254k)` from the transcript's session totals, then
+ * `Last turn 48k` for the latest turn, each when its flag is on.
+ */
 export function sessionTokensSummary(f: Frame, prefix: string): string | null {
+  const display = f.config?.display;
+  const segments: string[] = [];
   const tokens = f.transcript.sessionTokens;
-  if (!tokens) return null;
-  const total = tokens.inputTokens + tokens.outputTokens + tokens.cacheCreationTokens + tokens.cacheReadTokens;
-  if (total === 0) return null;
-  const parts = [`${t('format.in')}: ${formatTokens(tokens.inputTokens)}`, `${t('format.out')}: ${formatTokens(tokens.outputTokens)}`];
-  const cache = tokens.cacheCreationTokens + tokens.cacheReadTokens;
-  if (cache > 0) parts.push(`${t('format.cache')}: ${formatTokens(cache)}`);
-  return label(`${prefix} ${formatTokens(total)} (${parts.join(', ')})`, f.config?.colors);
+  if (display?.showSessionTokens && tokens && totalTokens(tokens) > 0) {
+    const parts = [`${t('format.in')}: ${formatTokens(tokens.inputTokens)}`, `${t('format.out')}: ${formatTokens(tokens.outputTokens)}`];
+    const cache = tokens.cacheCreationTokens + tokens.cacheReadTokens;
+    if (cache > 0) parts.push(`${t('format.cache')}: ${formatTokens(cache)}`);
+    segments.push(`${prefix} ${formatTokens(totalTokens(tokens))} (${parts.join(', ')})`);
+  }
+  const turn = f.transcript.lastTurnTokens;
+  if (display?.showLastTurnTokens && turn && totalTokens(turn) > 0) {
+    segments.push(`${t('label.lastTurn')} ${formatTokens(totalTokens(turn))}`);
+  }
+  return segments.length > 0 ? segments.map((segment) => label(segment, f.config?.colors)).join(` ${label('│', f.config?.colors)} `) : null;
 }
 
 export function compactionsPart(f: Frame): string | null {
