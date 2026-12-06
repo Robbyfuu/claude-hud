@@ -24,6 +24,7 @@ const MODEL_FORMATS = ['full', 'compact', 'short'] as const;
 const MODEL_SOURCES = ['auto', 'stdin', 'transcript'] as const;
 const EFFORT_FORMATS = ['full', 'symbol', 'text'] as const;
 const TIME_FORMATS = ['relative', 'absolute', 'both', 'elapsed', 'elapsedAndAbsolute'] as const;
+const PROMPT_CACHE_FORMATS = ['absolute', 'relative'] as const;
 const HOUR_CYCLES = ['auto', 'h11', 'h12', 'h23', 'h24'] as const;
 const CUSTOM_LINE_POSITIONS = ['first', 'last'] as const;
 const ADDED_DIRS_LAYOUTS = ['inline', 'line'] as const;
@@ -180,6 +181,7 @@ export interface HudConfig {
     showAgentEffort: boolean;
     showMemoryUsage: boolean;
     showPromptCache: boolean;
+    promptCacheFormat: typeof PROMPT_CACHE_FORMATS[number];
     showCacheHitRate: boolean;
     showSessionTokens: boolean;
     showLastTurnTokens: boolean;
@@ -291,6 +293,7 @@ export const DEFAULT_CONFIG: HudConfig = {
     showAgentEffort: false,
     showMemoryUsage: false,
     showPromptCache: false,
+    promptCacheFormat: 'absolute',
     showCacheHitRate: false,
     showSessionTokens: false,
     showLastTurnTokens: false,
@@ -477,6 +480,7 @@ const RULES: Record<string, Rule> = {
   'display.customLine': text(80),
   'display.customLinePosition': oneOf(CUSTOM_LINE_POSITIONS),
   'display.timeFormat': oneOf(TIME_FORMATS),
+  'display.promptCacheFormat': oneOf(PROMPT_CACHE_FORMATS),
   'display.hourCycle': oneOf(HOUR_CYCLES),
   'display.advisorOverride': text(80),
   'display.autoCompactWindow': (value) => (Number.isInteger(value) && (value as number) > 0 ? value : null),
