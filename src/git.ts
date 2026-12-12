@@ -51,12 +51,56 @@ export interface GitStatusOptions {
 
 const QUIET = ['-c', 'core.quotePath=false', '--no-optional-locks'];
 
+/**
+ * A repository's own config is as untrusted as its files, and git runs commands it names. Each
+ * kind is shut whole rather than key by key:
+ *   - the network: protocol.allow=never (and GIT_NO_LAZY_FETCH) stops every transport, so a
+ *     partial clone's lazy fetch can't reach core.sshCommand, credential helpers or url rewrites
+ *   - core.fsmonitor, which runs on every status
+ *   - filter drivers, which run whenever git hashes a changed file. Drivers from the user's
+ *     global or system config keep working (git-lfs). A repo driver whose name isn't plain
+ *     ([\w.-]) can't be named back in `-c` (bytes that aren't UTF-8, an `=`), so this throws
+ *     and git isn't run.
+ * Callers also pass --ignore-submodules=dirty, since git inside a submodule reads its config.
+ * Ported from upstream's collector.mjs (#854; GHSA-f7gq-pcm8-rxr4, GHSA-25hg-g83m-4w35).
+ */
+async function untrustedConfigOverrides(cwd: string): Promise<string[]> {
+  const overrides = ['-c', 'core.fsmonitor=false', '-c', 'protocol.allow=never'];
+  let listed: string;
+  try {
+    listed = await runGit(cwd, ['config', '--show-scope', '-z', '--get-regexp', '^filter\\.'], 1000);
+  } catch {
+    return overrides; // exits 1 when no filter is configured
+  }
+  const drivers = new Set<string>();
+  const fields = listed.split('\0');
+  for (let i = 0; i + 1 < fields.length; i += 2) {
+    const [scope, entry] = [fields[i], fields[i + 1]];
+    if (scope === 'global' || scope === 'system') continue;
+    const key = entry.split('\n', 1)[0];
+    const name = key.slice('filter.'.length, key.lastIndexOf('.'));
+    if (!/^[\w.-]+$/.test(name)) throw new Error('a repo filter driver git could not be told to skip');
+    drivers.add(name);
+  }
+  for (const name of drivers) {
+    overrides.push('-c', `filter.${name}.clean=`, '-c', `filter.${name}.process=`, '-c', `filter.${name}.required=false`);
+  }
+  return overrides;
+}
+
 export async function getGitStatus(cwd?: string, options: GitStatusOptions = {}): Promise<GitStatus | null> {
   if (!cwd) return null;
 
+  let safe: string[];
+  try {
+    safe = [...QUIET, ...await untrustedConfigOverrides(cwd)];
+  } catch (err) {
+    debug('git skipped:', err instanceof Error ? err.message : err);
+    return null;
+  }
   let output: string;
   try {
-    output = await runGit(cwd, [...QUIET, 'status', '--porcelain=v2', '--branch', '-z'], 1000);
+    output = await runGit(cwd, [...safe, 'status', '--porcelain=v2', '--branch', '-z', '--ignore-submodules=dirty'], 1000);
   } catch (err) {
     debug('git status failed:', err instanceof Error ? err.message : err);
     return err instanceof GitTimeoutError ? getBranchOnly(cwd, options.repo) : null;
@@ -78,7 +122,10 @@ export async function getGitStatus(cwd?: string, options: GitStatusOptions = {})
   status.fileStats = parsed.fileStats;
   if (options.lineDiffs) {
     try {
-      const diffs = parseNumstat(await runGit(cwd, [...QUIET, 'diff', '--numstat', '-z', 'HEAD'], 2000));
+      // diff-index, not diff: porcelain diff refreshes stale stat data into .git/index whatever
+      // --no-optional-locks says, and a timeout mid-write leaves .git/index.lock behind.
+      // -M keeps the rename detection diff turns on by default.
+      const diffs = parseNumstat(await runGit(cwd, [...safe, 'diff-index', '-M', '--numstat', '-z', '--ignore-submodules=dirty', 'HEAD'], 2000));
       status.lineDiff = { added: 0, deleted: 0 };
       for (const diff of diffs.values()) {
         status.lineDiff.added += diff.added;
@@ -89,7 +136,7 @@ export async function getGitStatus(cwd?: string, options: GitStatusOptions = {})
         if (diff) file.lineDiff = diff;
       }
     } catch (err) {
-      debug('git diff --numstat failed:', err instanceof Error ? err.message : err);
+      debug('git diff-index --numstat failed:', err instanceof Error ? err.message : err);
     }
   }
   return status;

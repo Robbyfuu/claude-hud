@@ -84,6 +84,10 @@ export interface AgentEntry {
   startTime: Date;
   endTime?: Date;
   background?: boolean;
+  // Claude Code's id for the subagent, from its tool_result; names its own transcript.
+  agentId?: string;
+  // Read from that transcript when display.showAgentEffort is on.
+  effort?: string;
 }
 
 export interface TodoItem {
@@ -165,6 +169,8 @@ export interface TranscriptData {
   // last-response element.
   lastAssistantResponseAt?: Date;
   sessionTokens?: SessionTokenUsage;
+  // Usage of the latest turn: every response since the last prompt.
+  lastTurnTokens?: SessionTokenUsage;
   // Number of compact_boundary entries (manual /compact or auto compaction)
   // with a valid timestamp seen in the transcript.
   compactionCount?: number;

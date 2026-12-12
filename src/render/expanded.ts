@@ -17,6 +17,10 @@ import { t } from '../i18n/index.js';
 
 const ACTIVITY = new Set<HudElement>(['tools', 'skills', 'mcp', 'agents', 'todos']);
 
+function elementOrder(f: Frame): HudElement[] {
+  return f.config?.elementOrder ?? DEFAULT_ELEMENT_ORDER;
+}
+
 function projectLine(f: Frame): string | null {
   const display = f.config?.display;
   const parts: Part[] = [];
@@ -31,7 +35,8 @@ function projectLine(f: Frame): string | null {
   add(versionPart(f), 'version');
   add(extraPart(f), 'extra');
   add(durationPart(f), 'duration');
-  add(costPart(f), 'cost');
+  // Until cost is placed in elementOrder, it stays on the first line.
+  if (!elementOrder(f).includes('cost')) add(costPart(f), 'cost');
   add(speedPart(f), 'speed');
   add(authPart(f), 'auth');
   add(customLinePart(f, 'last'));
@@ -50,6 +55,9 @@ function elementLine(f: Frame, element: HudElement, align: LabelAlign = {}): str
     case 'memory': return memoryLine(f, align);
     case 'environment': return environmentLine(f);
     case 'sessionTime': return sessionTimeLine(f);
+    case 'sessionTokens': return sessionTokensSummary(f, t('label.tokens'));
+    case 'cost': return costPart(f);
+    case 'compactions': return compactionsPart(f);
     default: return activityLine(f, element);
   }
 }
@@ -71,7 +79,7 @@ interface Row {
 
 /** The expanded layout: one row per element in elementOrder, merging adjacent mergeGroups members. */
 export function expandedLines(f: Frame): string[] {
-  const order = f.config?.elementOrder ?? DEFAULT_ELEMENT_ORDER;
+  const order = elementOrder(f);
   const groups = new Map<HudElement, Set<HudElement>>();
   for (const group of f.config?.display?.mergeGroups ?? DEFAULT_MERGE_GROUPS) {
     const members = new Set(group);
@@ -133,12 +141,16 @@ export function expandedLines(f: Frame): string[] {
   const lines = rows.map(({ line }) => line);
   const gitFiles = gitFilesLine(f);
   if (gitFiles) lines.push(gitFiles);
-  if (f.config?.display?.showSessionTokens) {
-    const tokens = sessionTokensSummary(f, t('label.tokens'));
+  // Until sessionTokens is placed in elementOrder, the summary keeps its own last line.
+  if (!order.includes('sessionTokens')) {
+    const tokens = elementLine(f, 'sessionTokens');
     if (tokens) lines.push(tokens);
   }
-  const compactions = compactionsPart(f);
-  if (compactions) lines.push(compactions);
+  // The compactions count works the same way.
+  if (!order.includes('compactions')) {
+    const compactions = elementLine(f, 'compactions');
+    if (compactions) lines.push(compactions);
+  }
 
   const firstActivity = rows.findIndex(({ activity }) => activity);
   if (f.config?.showSeparators && firstActivity > 0) {

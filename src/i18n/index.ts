@@ -3,10 +3,11 @@ import { en } from "./en.js";
 import { es } from "./es.js";
 import { zhHans } from "./zh-Hans.js";
 import { zhHant } from "./zh-Hant.js";
+import { ptBR } from "./pt-BR.js";
 
 export type { Language, MessageKey, Messages };
 
-type CanonicalLanguage = "en" | "es" | "zh-Hans" | "zh-Hant";
+type CanonicalLanguage = "en" | "es" | "zh-Hans" | "zh-Hant" | "pt-BR";
 
 const locales: Record<CanonicalLanguage | "zh" | "zh-TW", Messages> = {
   en,
@@ -15,6 +16,7 @@ const locales: Record<CanonicalLanguage | "zh" | "zh-TW", Messages> = {
   "zh-Hans": zhHans,
   "zh-Hant": zhHant,
   "zh-TW": zhHant,
+  "pt-BR": ptBR,
 };
 
 // Resolve short language tags to canonical BCP 47 forms.
@@ -27,6 +29,7 @@ const CANONICAL: Record<Language, CanonicalLanguage> = {
   "zh-Hans": "zh-Hans",
   "zh-Hant": "zh-Hant",
   "zh-TW": "zh-Hant",
+  "pt-BR": "pt-BR",
 };
 
 let currentLanguage: Language = "en";

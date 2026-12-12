@@ -88,12 +88,13 @@ test('boolean options accept only booleans', () => {
 
 test('enum options accept only their listed values', () => {
   const enums = {
-    language: ['en', 'es', 'zh', 'zh-Hans', 'zh-Hant', 'zh-TW'],
+    language: ['en', 'es', 'zh', 'zh-Hans', 'zh-Hant', 'zh-TW', 'pt-BR'],
     lineLayout: ['compact', 'expanded', 'panel'],
     pathLevels: [1, 2, 3, 'full'],
     'gitStatus.branchOverflow': ['truncate', 'wrap'],
     'display.addedDirsLayout': ['inline', 'line'],
     'display.contextValue': ['percent', 'tokens', 'remaining', 'both'],
+    'display.weeklyCostPeriod': ['quota', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday', 'sunday'],
     'display.usageValue': ['percent', 'remaining'],
     'display.effortFormat': ['full', 'symbol', 'text'],
     'display.modelFormat': ['full', 'compact', 'short'],
@@ -101,6 +102,7 @@ test('enum options accept only their listed values', () => {
     'display.customLinePosition': ['first', 'last'],
     'display.timeFormat': ['relative', 'absolute', 'both', 'elapsed', 'elapsedAndAbsolute'],
     'display.hourCycle': ['auto', 'h11', 'h12', 'h23', 'h24'],
+    'display.promptCacheFormat': ['absolute', 'relative'],
   };
   for (const [keyPath, allowed] of Object.entries(enums)) {
     for (const value of allowed) assert.equal(getPath(mergeConfig(withPath(keyPath, value)), keyPath), value, keyPath);
@@ -124,6 +126,10 @@ test('numeric options clamp, floor, or reject per key', () => {
     ['display.contextCriticalThreshold', -5, 0],
     ['display.usageThreshold', 42.5, 42.5],
     ['display.sevenDayThreshold', NaN, 80],
+    ['display.usageWarningThreshold', 150, 100],
+    ['display.usageWarningThreshold', 'x', 75],
+    ['display.usageCriticalThreshold', -5, 0],
+    ['display.usageCriticalThreshold', NaN, 90],
     ['display.environmentThreshold', '50', 0],
     ['display.toolsMaxVisible', 0, 0],
     ['display.toolsMaxVisible', 2.5, 4],
@@ -154,6 +160,11 @@ test('display text options are sanitized and capped', () => {
   assert.equal(config.display.providerName, 'P'.repeat(40));
   assert.equal(config.display.modelOverride, 'Model spoof');
   assert.equal(config.display.advisorOverride, `Advisor${'x'.repeat(73)}`);
+  // The cap is 80, so the emoji straddles it and must be dropped whole.
+  assert.equal(
+    mergeConfig({ display: { advisorOverride: 'A'.repeat(79) + '😀' + 'B' } }).display.advisorOverride,
+    'A'.repeat(79),
+  );
   assert.equal(mergeConfig({ display: { modelOverride: 123 } }).display.modelOverride, '');
 });
 
@@ -193,6 +204,13 @@ test('element lists keep known names once, in order', () => {
   }
   assert.deepEqual(mergeConfig({ projectLineOrder: ['bogus'] }).projectLineOrder, []);
   assert.deepEqual(mergeConfig({ display: { rightAlign: 'context' } }).display.rightAlign, []);
+});
+
+test('protectedBranches keeps trimmed, sanitized names once each (#902)', () => {
+  const branches = (value) => mergeConfig({ gitStatus: { protectedBranches: value } }).gitStatus.protectedBranches;
+  assert.deepEqual(branches([' main ', 'master', 'main', '', 7, 'evil\x1b[31m']), ['main', 'master', 'evil']);
+  assert.deepEqual(branches('main'), []);
+  assert.deepEqual(DEFAULT_CONFIG.gitStatus.protectedBranches, []);
 });
 
 test('mergeGroups need two known elements and never reuse an element', () => {

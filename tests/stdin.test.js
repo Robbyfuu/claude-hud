@@ -36,6 +36,24 @@ test('readStdin parses JSON as soon as it is complete and rejects bad input', as
   assert.equal(await readStdin({ isTTY: true }), null);
 });
 
+test('readStdin returns null when incomplete input goes idle', async () => {
+  for (const input of ['{"model":', '   ']) {
+    const stream = new PassThrough();
+    const pending = readStdin(stream);
+    stream.write(input);
+    assert.equal(await pending, null, `input ${JSON.stringify(input)}`);
+    stream.end();
+  }
+});
+
+test('readStdin keeps waiting when another chunk arrives before the idle timeout', async () => {
+  const stream = new PassThrough();
+  const pending = readStdin(stream);
+  stream.write('{"model":');
+  setTimeout(() => stream.end('{"display_name":"Opus"}}'), 20);
+  assert.deepEqual(await pending, { model: { display_name: 'Opus' } });
+});
+
 test('getContextUsage prefers used_percentage and falls back to tokens', () => {
   const window = { context_window_size: 200_000, current_usage: usage(30_000, 5_000, 5_000) };
   assert.deepEqual(getContextUsage({ context_window: { ...window, used_percentage: 21.6 } }), { percent: 22, tokens: 40_000, size: 200_000 });
@@ -54,6 +72,13 @@ test('getContextUsage uses the transcript size only when stdin reports nothing',
   const live = { context_window: { context_window_size: 200_000, current_usage: usage(10_000) } };
   assert.equal(isContextUnreported(live), false);
   assert.equal(getContextUsage(live, null, 50_000).percent, 5);
+});
+
+test('getContextUsage flags a used_percentage measured against a smaller window', () => {
+  const window = { context_window_size: 1_000_000, current_usage: usage(86_000) };
+  assert.deepEqual(getContextUsage({ context_window: { ...window, used_percentage: 18 } }), { percent: 18, tokens: 86_000, size: 1_000_000, otherWindow: true });
+  // A rounded 1% early in a session is not evidence of another window.
+  assert.equal(getContextUsage({ context_window: { ...window, current_usage: usage(5_000), used_percentage: 1 } }).otherWindow, undefined);
 });
 
 test('getContextUsage measures against autoCompactWindow when set', () => {
@@ -108,6 +133,16 @@ test('stdinText sanitizes and bounds free text', () => {
   assert.equal(stdinText('abcdef', 3), 'abc');
   assert.equal(stdinText('   '), undefined);
   assert.equal(stdinText(42), undefined);
+});
+
+test('stdinText cuts free text on a grapheme boundary', () => {
+  const emoji = '😀';
+  // A session name long enough for the emoji to straddle the 80-unit cap.
+  assert.equal(stdinText('A'.repeat(79) + emoji + 'B'.repeat(5)), 'A'.repeat(79));
+  assert.equal(stdinText('A'.repeat(78) + emoji, 80), 'A'.repeat(78) + emoji);
+  // A flag is two regional indicators, so it must not be cut either.
+  assert.equal(stdinText('A'.repeat(78) + '🇬🇧', 80), 'A'.repeat(78));
+  assert.equal(stdinText('A'.repeat(79) + emoji, 80), 'A'.repeat(79));
 });
 
 test('getNativeCostUsd hides routed providers unless opted in', () => {

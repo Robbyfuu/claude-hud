@@ -1,12 +1,15 @@
 import type { FirstLineSegment, PathLevels } from '../config.js';
 import { DEFAULT_CONFIG } from '../config.js';
 import { formatAuthSegment } from '../auth.js';
+import { formatEffort } from '../effort.js';
 import { formatUsd } from '../cost.js';
 import { formatModelName, getProviderLabel, resolveModelName } from '../stdin.js';
 import { t } from '../i18n/index.js';
 import { formatTokens } from '../utils/format.js';
 import { getFileHref, safeHyperlink } from '../utils/hyperlinks.js';
-import { sanitizeDisplayText } from '../utils/sanitize.js';
+import { displayLabel, sanitizeDisplayText } from '../utils/sanitize.js';
+import { truncateString } from '../utils/truncate.js';
+import type { SessionTokenUsage } from '../types.js';
 import type { Frame, Layout } from './frame.js';
 import { custom, dim, label, model as modelColor, project as projectColor } from './colors.js';
 import { claudeCodeVersion, effort, sessionCostUsd, sessionDuration, sessionName } from './derive.js';
@@ -21,10 +24,7 @@ export interface Part {
 function effortSuffix(f: Frame): string {
   const display = f.config?.display;
   const info = display?.showEffortLevel ? effort(f) : null;
-  if (!info) return '';
-  // The symbol alone can't carry the ultracode marker, so symbol mode keeps the full form.
-  if (display?.effortFormat === 'symbol' && info.symbol && !info.level.startsWith('ultracode(')) return ` ${info.symbol}`;
-  return display?.effortFormat === 'text' || !info.symbol ? ` ${info.level}` : ` ${info.symbol} ${info.level}`;
+  return info ? ` ${formatEffort(info, display?.effortFormat)}` : '';
 }
 
 /** `[Opus 5.5 ◑ high | Bedrock]`, or with the provider first when showProvider is on. */
@@ -41,10 +41,12 @@ export function modelBadge(f: Frame): string {
   return modelColor(`[${text}]`, f.config?.colors);
 }
 
+const pathSegments = (path: string): string[] => path.split(/[/\\]/).filter(Boolean);
+
 /** An untrusted cwd shown with the configured number of trailing segments, on POSIX and Windows. */
 function formatProjectPath(cwd: string, pathLevels: PathLevels): string {
   const safe = sanitizeDisplayText(cwd);
-  const segments = safe.split(/[/\\]/).filter(Boolean);
+  const segments = pathSegments(safe);
   if (pathLevels !== 'full') {
     return segments.slice(-pathLevels).join('/') || (/^[/\\]/.test(safe) ? '/' : safe);
   }
@@ -52,6 +54,19 @@ function formatProjectPath(cwd: string, pathLevels: PathLevels): string {
   if (/^[A-Za-z]:[\\/]/.test(safe)) return segments.length === 1 ? `${segments[0]}/` : segments.join('/');
   if (/^[\\/]/.test(safe)) return segments.length > 0 ? `/${segments.join('/')}` : '/';
   return segments.join('/') || safe;
+}
+
+/**
+ * The name of the directory Claude Code was launched in, when the shown path no
+ * longer includes it: cwd left it or is pathLevels or more below it.
+ */
+function launchDirName(cwd: string, launchDir: unknown, pathLevels: PathLevels): string | null {
+  if (pathLevels === 'full' || typeof launchDir !== 'string') return null;
+  const launch = pathSegments(sanitizeDisplayText(launchDir));
+  const current = pathSegments(sanitizeDisplayText(cwd));
+  const inside = launch.every((segment, i) => current[i] === segment);
+  if (inside && current.length - launch.length < pathLevels) return null;
+  return launch.at(-1) ?? null;
 }
 
 const MAX_ADDED_DIRS = 5;
@@ -63,9 +78,9 @@ function addedDirNames(f: Frame): Array<{ dir: string; name: string }> {
   return dirs
     .filter((dir): dir is string => typeof dir === 'string' && dir.length > 0)
     .map((dir) => {
-      const segments = dir.split(/[/\\]/).filter(Boolean);
+      const segments = pathSegments(dir);
       const name = sanitizeDisplayText(segments[segments.length - 1] ?? dir);
-      return { dir, name: name.length > ADDED_DIR_NAME_MAX ? `${name.slice(0, ADDED_DIR_NAME_MAX - 1)}…` : name };
+      return { dir, name: truncateString(name, ADDED_DIR_NAME_MAX, '…') };
     })
     .filter(({ name }) => name.length > 0);
 }
@@ -88,7 +103,10 @@ export function projectParts(f: Frame, layout: Layout): string[] {
   const colors = f.config?.colors;
   let project: string | null = null;
   if (display?.showProject !== false && f.stdin.cwd) {
-    const text = projectColor(formatProjectPath(f.stdin.cwd, f.config?.pathLevels ?? 1), colors);
+    const pathLevels = f.config?.pathLevels ?? 1;
+    const path = formatProjectPath(f.stdin.cwd, pathLevels);
+    const launch = display?.showLaunchDir ? launchDirName(f.stdin.cwd, f.stdin.workspace?.project_dir, pathLevels) : null;
+    const text = projectColor(launch ? `${launch} › ${path}` : path, colors);
     project = layout === 'expanded' ? safeHyperlink(getFileHref(f.stdin.cwd), text) : text;
   }
   if (layout === 'expanded' && display?.showAddedDirs !== false && (display?.addedDirsLayout ?? 'inline') === 'inline') {
@@ -121,7 +139,7 @@ function prettifyAdvisorId(rawId: string): string {
 export function advisorPart(f: Frame): string | null {
   const display = f.config?.display;
   if (display?.showAdvisor !== true) return null;
-  const clean = (value: unknown): string => (typeof value === 'string' ? sanitizeDisplayText(value.trim()).slice(0, ADVISOR_MAX_LENGTH) : '');
+  const clean = (value: unknown): string => displayLabel(value, ADVISOR_MAX_LENGTH);
   const override = clean(display.advisorOverride);
   const name = override || clean(prettifyAdvisorId(clean(f.transcript?.advisorModel)));
   return name ? `${label(`${t('label.advisor')}:`, f.config?.colors)} ${name}` : null;
@@ -140,7 +158,7 @@ export function versionPart(f: Frame): string | null {
 
 export function durationPart(f: Frame): string | null {
   const duration = f.config?.display?.showDuration === true ? sessionDuration(f) : '';
-  return labeled(f, duration && `⏱️  ${duration}`);
+  return labeled(f, duration && `⏱ ${duration}`);
 }
 
 export function extraPart(f: Frame): string | null {
@@ -188,16 +206,28 @@ export function configCountParts(f: Frame, mcpSuffix = ''): string[] {
   ].filter((part): part is string => part !== null);
 }
 
-/** `Tokens 262k (in: 6k, out: 2k, cache: 254k)` from the transcript's session totals. */
+const totalTokens = (tokens: SessionTokenUsage): number =>
+  tokens.inputTokens + tokens.outputTokens + tokens.cacheCreationTokens + tokens.cacheReadTokens;
+
+/**
+ * `Tokens 262k (in: 6k, out: 2k, cache: 254k)` from the transcript's session totals, then
+ * `Last turn 48k` for the latest turn, each when its flag is on.
+ */
 export function sessionTokensSummary(f: Frame, prefix: string): string | null {
+  const display = f.config?.display;
+  const segments: string[] = [];
   const tokens = f.transcript.sessionTokens;
-  if (!tokens) return null;
-  const total = tokens.inputTokens + tokens.outputTokens + tokens.cacheCreationTokens + tokens.cacheReadTokens;
-  if (total === 0) return null;
-  const parts = [`${t('format.in')}: ${formatTokens(tokens.inputTokens)}`, `${t('format.out')}: ${formatTokens(tokens.outputTokens)}`];
-  const cache = tokens.cacheCreationTokens + tokens.cacheReadTokens;
-  if (cache > 0) parts.push(`${t('format.cache')}: ${formatTokens(cache)}`);
-  return label(`${prefix} ${formatTokens(total)} (${parts.join(', ')})`, f.config?.colors);
+  if (display?.showSessionTokens && tokens && totalTokens(tokens) > 0) {
+    const parts = [`${t('format.in')}: ${formatTokens(tokens.inputTokens)}`, `${t('format.out')}: ${formatTokens(tokens.outputTokens)}`];
+    const cache = tokens.cacheCreationTokens + tokens.cacheReadTokens;
+    if (cache > 0) parts.push(`${t('format.cache')}: ${formatTokens(cache)}`);
+    segments.push(`${prefix} ${formatTokens(totalTokens(tokens))} (${parts.join(', ')})`);
+  }
+  const turn = f.transcript.lastTurnTokens;
+  if (display?.showLastTurnTokens && turn && totalTokens(turn) > 0) {
+    segments.push(`${t('label.lastTurn')} ${formatTokens(totalTokens(turn))}`);
+  }
+  return segments.length > 0 ? segments.map((segment) => label(segment, f.config?.colors)).join(` ${label('│', f.config?.colors)} `) : null;
 }
 
 export function compactionsPart(f: Frame): string | null {

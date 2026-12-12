@@ -5,13 +5,14 @@ import { createDebug } from './debug.js';
 import type { Language } from './i18n/types.js';
 import { MAX_TERMINAL_WIDTH } from './utils/terminal.js';
 import { sanitizeDisplayText } from './utils/sanitize.js';
+import { truncateString } from './utils/truncate.js';
 
 const debug = createDebug('config');
 const MAX_CONFIG_FILE_BYTES = 64 * 1024;
 const MAX_CONFIG_NESTING_DEPTH = 8;
 const UNSAFE_CONFIG_KEYS = new Set(['__proto__', 'prototype', 'constructor']);
 
-const LANGUAGES = ['en', 'es', 'zh', 'zh-Hans', 'zh-Hant', 'zh-TW'] as const satisfies readonly Language[];
+const LANGUAGES = ['en', 'es', 'zh', 'zh-Hans', 'zh-Hant', 'zh-TW', 'pt-BR'] as const satisfies readonly Language[];
 const LINE_LAYOUTS = ['compact', 'expanded', 'panel'] as const;
 const PANEL_ICONS = ['nerd', 'none'] as const;
 const PATH_LEVELS = [1, 2, 3, 'full'] as const;
@@ -23,9 +24,11 @@ const MODEL_FORMATS = ['full', 'compact', 'short'] as const;
 const MODEL_SOURCES = ['auto', 'stdin', 'transcript'] as const;
 const EFFORT_FORMATS = ['full', 'symbol', 'text'] as const;
 const TIME_FORMATS = ['relative', 'absolute', 'both', 'elapsed', 'elapsedAndAbsolute'] as const;
+const PROMPT_CACHE_FORMATS = ['absolute', 'relative'] as const;
 const HOUR_CYCLES = ['auto', 'h11', 'h12', 'h23', 'h24'] as const;
 const CUSTOM_LINE_POSITIONS = ['first', 'last'] as const;
 const ADDED_DIRS_LAYOUTS = ['inline', 'line'] as const;
+const WEEKLY_COST_PERIODS = ['quota', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday', 'sunday'] as const;
 const COLOR_NAMES = ['dim', 'red', 'green', 'yellow', 'magenta', 'cyan', 'brightBlue', 'brightMagenta'] as const;
 
 const ELEMENTS = [
@@ -43,6 +46,9 @@ const ELEMENTS = [
   'agents',
   'todos',
   'sessionTime',
+  'sessionTokens',
+  'cost',
+  'compactions',
 ] as const;
 
 // Orderable segments of the first line, shared by the expanded and compact layouts.
@@ -57,6 +63,7 @@ const FIRST_LINE_SEGMENTS = [
   'cost',
   'speed',
   'auth',
+  'compactions',
 ] as const;
 
 export type LineLayoutType = typeof LINE_LAYOUTS[number];
@@ -70,6 +77,7 @@ export type TimeFormatMode = typeof TIME_FORMATS[number];
 export type HourCycleMode = typeof HOUR_CYCLES[number];
 export type CustomLinePosition = typeof CUSTOM_LINE_POSITIONS[number];
 export type AddedDirsLayout = typeof ADDED_DIRS_LAYOUTS[number];
+export type WeeklyCostPeriod = typeof WEEKLY_COST_PERIODS[number];
 export type HudColorName = typeof COLOR_NAMES[number];
 export type HudElement = typeof ELEMENTS[number];
 export type FirstLineSegment = typeof FIRST_LINE_SEGMENTS[number];
@@ -93,7 +101,10 @@ export interface HudColorOverrides {
   barEmpty: string;
 }
 
-export const DEFAULT_ELEMENT_ORDER: HudElement[] = [...ELEMENTS];
+// sessionTokens, cost and compactions are left out so they keep their built-in place (the tokens
+// summary's and the compactions count's last lines, cost on the first line) until they're placed.
+const PLACED_ON_REQUEST: readonly HudElement[] = ['sessionTokens', 'cost', 'compactions'];
+export const DEFAULT_ELEMENT_ORDER: HudElement[] = ELEMENTS.filter(element => !PLACED_ON_REQUEST.includes(element));
 export const DEFAULT_MERGE_GROUPS: HudElement[][] = [['context', 'usage']];
 // Empty keeps each renderer's native order until the user moves a segment.
 export const DEFAULT_PROJECT_LINE_ORDER: FirstLineSegment[] = [];
@@ -114,6 +125,7 @@ export interface HudConfig {
     showFileStats: boolean;
     showWorktree: boolean;
     branchOverflow: GitBranchOverflowMode;
+    protectedBranches: string[];
     pushWarningThreshold: number;
     pushCriticalThreshold: number;
   };
@@ -125,6 +137,7 @@ export interface HudConfig {
   display: {
     showModel: boolean;
     showProject: boolean;
+    showLaunchDir: boolean;
     showAddedDirs: boolean;
     addedDirsLayout: AddedDirsLayout;
     showContextBar: boolean;
@@ -135,6 +148,8 @@ export interface HudConfig {
     showRoutedCost: boolean;
     showDailyCost: boolean;
     showWeeklyCost: boolean;
+    // What showWeeklyCost counts: the 7-day quota window, or a calendar week from 00:00 local time on a weekday.
+    weeklyCostPeriod: WeeklyCostPeriod;
     showDuration: boolean;
     showSpeed: boolean;
     showTokenBreakdown: boolean;
@@ -156,15 +171,20 @@ export interface HudConfig {
     showSessionName: boolean;
     showAuth: boolean;
     showAuthUser: boolean;
+    // Show the whole email address instead of its local part.
+    authUserFullEmail: boolean;
     // Max characters of the account name (0 = full).
     authUserLength: number;
     showClaudeCodeVersion: boolean;
     showEffortLevel: boolean;
     effortFormat: EffortFormatMode;
+    showAgentEffort: boolean;
     showMemoryUsage: boolean;
     showPromptCache: boolean;
+    promptCacheFormat: typeof PROMPT_CACHE_FORMATS[number];
     showCacheHitRate: boolean;
     showSessionTokens: boolean;
+    showLastTurnTokens: boolean;
     showOutputStyle: boolean;
     showSessionStartDate: boolean;
     showLastResponseAt: boolean;
@@ -175,6 +195,8 @@ export interface HudConfig {
     contextWarningThreshold: number;
     contextCriticalThreshold: number;
     usageThreshold: number;
+    usageWarningThreshold: number;
+    usageCriticalThreshold: number;
     sevenDayThreshold: number;
     environmentThreshold: number;
     externalUsagePath: string;
@@ -219,6 +241,7 @@ export const DEFAULT_CONFIG: HudConfig = {
     showFileStats: false,
     showWorktree: false,
     branchOverflow: 'truncate',
+    protectedBranches: [],
     pushWarningThreshold: 0,
     pushCriticalThreshold: 0,
   },
@@ -230,6 +253,7 @@ export const DEFAULT_CONFIG: HudConfig = {
   display: {
     showModel: true,
     showProject: true,
+    showLaunchDir: false,
     showAddedDirs: true,
     addedDirsLayout: 'inline',
     showContextBar: true,
@@ -239,6 +263,7 @@ export const DEFAULT_CONFIG: HudConfig = {
     showRoutedCost: false,
     showDailyCost: false,
     showWeeklyCost: false,
+    weeklyCostPeriod: 'quota',
     showDuration: false,
     showSpeed: false,
     showTokenBreakdown: true,
@@ -260,14 +285,18 @@ export const DEFAULT_CONFIG: HudConfig = {
     showSessionName: false,
     showAuth: false,
     showAuthUser: false,
+    authUserFullEmail: false,
     authUserLength: 8,
     showClaudeCodeVersion: false,
     showEffortLevel: false,
     effortFormat: 'full',
+    showAgentEffort: false,
     showMemoryUsage: false,
     showPromptCache: false,
+    promptCacheFormat: 'absolute',
     showCacheHitRate: false,
     showSessionTokens: false,
+    showLastTurnTokens: false,
     showOutputStyle: false,
     showSessionStartDate: false,
     showLastResponseAt: false,
@@ -277,6 +306,8 @@ export const DEFAULT_CONFIG: HudConfig = {
     contextWarningThreshold: 70,
     contextCriticalThreshold: 85,
     usageThreshold: 0,
+    usageWarningThreshold: 75,
+    usageCriticalThreshold: 90,
     sevenDayThreshold: 80,
     environmentThreshold: 0,
     externalUsagePath: '',
@@ -345,7 +376,7 @@ const floorClamp = (min: number, max: number): Rule => (value, fallback) => (
 const floorAtLeastZero: Rule = (value, fallback) => (isNumber(value) ? Math.max(0, Math.floor(value)) : fallback);
 const count: Rule = (value, fallback) => (Number.isInteger(value) && (value as number) >= 0 ? value : fallback);
 const text = (maxLength: number): Rule => (value, fallback) => (
-  typeof value === 'string' ? sanitizeDisplayText(value).slice(0, maxLength) : fallback
+  typeof value === 'string' ? truncateString(sanitizeDisplayText(value), maxLength, '') : fallback
 );
 
 // Keeps known names once each, in order. An empty result falls back only when `nonEmpty`.
@@ -353,6 +384,16 @@ const names = (known: readonly unknown[], nonEmpty: boolean): Rule => (value, fa
   if (!Array.isArray(value)) return fallback;
   const kept = [...new Set(value.filter(item => known.includes(item)))];
   return kept.length > 0 || !nonEmpty ? kept : fallback;
+};
+
+// Branch names, each trimmed and kept once; anything else is dropped.
+const branchNames: Rule = (value, fallback) => {
+  if (!Array.isArray(value)) return fallback;
+  const kept = value
+    .filter((item): item is string => typeof item === 'string')
+    .map(item => truncateString(sanitizeDisplayText(item).trim(), 100, ''))
+    .filter(Boolean);
+  return [...new Set(kept)].slice(0, 20);
 };
 
 // Groups need two or more known elements, and an element joins at most one group.
@@ -408,10 +449,12 @@ const RULES: Record<string, Rule> = {
   'elementOrder': names(ELEMENTS, true),
   'projectLineOrder': names(FIRST_LINE_SEGMENTS, false),
   'gitStatus.branchOverflow': oneOf(GIT_BRANCH_OVERFLOW_MODES),
+  'gitStatus.protectedBranches': branchNames,
   'gitStatus.pushWarningThreshold': floorAtLeastZero,
   'gitStatus.pushCriticalThreshold': floorAtLeastZero,
   'display.addedDirsLayout': oneOf(ADDED_DIRS_LAYOUTS),
   'display.contextValue': oneOf(CONTEXT_VALUE_MODES),
+  'display.weeklyCostPeriod': oneOf(WEEKLY_COST_PERIODS),
   'display.usageValue': oneOf(USAGE_VALUE_MODES),
   'display.toolNameMaxLength': count,
   'display.toolsMaxVisible': count,
@@ -423,6 +466,8 @@ const RULES: Record<string, Rule> = {
   'display.contextWarningThreshold': clamp(0, 100),
   'display.contextCriticalThreshold': clamp(0, 100),
   'display.usageThreshold': clamp(0, 100),
+  'display.usageWarningThreshold': clamp(0, 100),
+  'display.usageCriticalThreshold': clamp(0, 100),
   'display.sevenDayThreshold': clamp(0, 100),
   'display.environmentThreshold': clamp(0, 100),
   'display.externalUsagePath': usagePath,
@@ -435,6 +480,7 @@ const RULES: Record<string, Rule> = {
   'display.customLine': text(80),
   'display.customLinePosition': oneOf(CUSTOM_LINE_POSITIONS),
   'display.timeFormat': oneOf(TIME_FORMATS),
+  'display.promptCacheFormat': oneOf(PROMPT_CACHE_FORMATS),
   'display.hourCycle': oneOf(HOUR_CYCLES),
   'display.advisorOverride': text(80),
   'display.autoCompactWindow': (value) => (Number.isInteger(value) && (value as number) > 0 ? value : null),

@@ -33,8 +33,8 @@ function sessionLine(f: Frame): string {
   add(versionPart(f), 'version');
   configCountParts(f).forEach((part) => add(part));
   (usageParts(f, 'compact') ?? []).forEach((part) => add(part));
-  if (f.config?.display?.showSessionTokens) add(sessionTokensSummary(f, `${t('format.tok')}:`));
-  add(compactionsPart(f));
+  add(sessionTokensSummary(f, `${t('format.tok')}:`));
+  add(compactionsPart(f), 'compactions');
   add(advisorPart(f), 'advisor');
   add(durationPart(f), 'duration');
   add(sessionTimeLine(f));

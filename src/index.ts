@@ -1,10 +1,11 @@
 import { getHomeDir } from "./claude-config-dir.js";
 import { getUsageFromStdin, isContextUnreported, readStdin } from "./stdin.js";
-import { parseTranscript } from "./transcript.js";
+import { addSubagentEfforts, parseTranscript } from "./transcript.js";
 import { readSubagentDetails, readSubagentTokenTotals } from "./subagents.js";
 import { selectPanelAgents } from "./panel-agents.js";
 import { readOtherSessions } from "./other-sessions.js";
 import { render } from "./render/index.js";
+import { shownAgents } from "./render/activity.js";
 import { countConfigs, type ConfigCounts } from "./config-reader.js";
 import { getGitStatus, type GitRepoIdentity, type GitStatus } from "./git.js";
 import { getJjStatus, isJjRepo } from "./jj.js";
@@ -31,7 +32,7 @@ function needsTranscript(config: HudConfig, stdin: StdinData): boolean {
   const d = config.display;
   return config.lineLayout === "panel"
     || d.showTools || d.showSkills || d.showMcp || d.showAgents || d.showTodos
-    || d.showConfigCounts || d.showSessionTokens || d.showCompactions || d.showAdvisor
+    || d.showConfigCounts || d.showSessionTokens || d.showLastTurnTokens || d.showCompactions || d.showAdvisor
     || d.showSessionStartDate || d.showLastResponseAt || d.showEffortLevel
     || d.modelSource !== "stdin"
     || isContextUnreported(stdin);
@@ -72,8 +73,15 @@ export async function main(): Promise<void> {
     const now = Date.now();
     const extraCmd = parseExtraCmdArg();
     const isPanel = config.lineLayout === "panel";
+    const transcriptPath = stdin.transcript_path ?? "";
+    const readTranscript = async (): Promise<TranscriptData> => {
+      const data = await parseTranscript(transcriptPath, getHomeDir());
+      // Only the agents the line will show, since each lookup opens a file.
+      if (display.showAgents && display.showAgentEffort) await addSubagentEfforts(transcriptPath, shownAgents(data.agents, now));
+      return data;
+    };
     const [transcript, gitStatus, extraLabel, memoryUsage, subagentTokens] = await Promise.all([
-      needsTranscript(config, stdin) ? parseTranscript(stdin.transcript_path ?? "") : EMPTY_TRANSCRIPT,
+      needsTranscript(config, stdin) ? readTranscript() : EMPTY_TRANSCRIPT,
       resolveVcsStatus(config, stdin.cwd, stdin.workspace?.repo),
       extraCmd ? runExtraCmd(extraCmd) : null,
       display.showMemoryUsage && config.lineLayout === "expanded" ? getMemoryUsage() : null,
@@ -94,7 +102,8 @@ export async function main(): Promise<void> {
       transcript,
       ...(display.showConfigCounts || isPanel ? countConfigs(stdin.cwd) : NO_COUNTS),
       costTotals: display.showDailyCost || display.showWeeklyCost
-        ? getCostTotals(stdin, { allowRoutedCost: display.showRoutedCost, sevenDayResetAt: usageData?.sevenDayResetAt ?? null })
+        ? getCostTotals(stdin, { allowRoutedCost: display.showRoutedCost, sevenDayResetAt: usageData?.sevenDayResetAt ?? null,
+          weeklyCostPeriod: display.weeklyCostPeriod })
         : null,
       outputSpeed: display.showSpeed ? getOutputSpeed(stdin, getHomeDir()) : null,
       gitStatus,

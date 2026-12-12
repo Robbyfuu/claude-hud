@@ -12,7 +12,7 @@ async function parse(entries) {
   try {
     const file = path.join(dir, 'transcript.jsonl');
     await writeFile(file, entries.map((e) => JSON.stringify(e)).join('\n') + '\n');
-    return await parseTranscript(file);
+    return await parseTranscript(file, dir);
   } finally {
     if (prev === undefined) delete process.env.CLAUDE_CONFIG_DIR;
     else process.env.CLAUDE_CONFIG_DIR = prev;
@@ -51,6 +51,7 @@ const toolResult = (id, toolUseResult) => ({
 });
 
 const launch = (id, ts, input) => ({
+  type: 'assistant',
   timestamp: ts,
   message: { content: [{ type: 'tool_use', id, name: 'Agent', input: { run_in_background: true, ...input } }] },
 });
@@ -193,7 +194,7 @@ test('parseTranscript counts every tool use and maps task ids Claude Code assign
     entries.push(toolUse('u1', 'TaskUpdate', { taskId: '9', status: 'completed' }), toolResult('u1'));
     await writeJsonl(file, entries);
 
-    const result = await parseTranscript(file);
+    const result = await parseTranscript(file, dir);
     assert.equal(result.toolCounts.Bash, 25);
     assert.equal(result.tools.length, 20);
     assert.deepEqual(result.todos.map((todo) => todo.status), ['pending', 'completed']);
@@ -213,7 +214,7 @@ test('parseTranscript does not count agent, todo and task-management tools in to
   await withTempDir(async (dir) => {
     const file = path.join(dir, 'main.jsonl');
     await writeJsonl(file, entries);
-    assert.deepEqual({ ...(await parseTranscript(file)).toolCounts }, { Bash: 2 });
+    assert.deepEqual({ ...(await parseTranscript(file, dir)).toolCounts }, { Bash: 2 });
   });
 });
 
@@ -225,7 +226,7 @@ test('parseTranscript counts tools named like Object.prototype members', async (
       toolUse('p2', 'constructor', {}), toolResult('p2'),
       toolUse('p3', 'toString', {}), toolResult('p3'),
     ]);
-    const { toolCounts } = await parseTranscript(file);
+    const { toolCounts } = await parseTranscript(file, dir);
     assert.equal(toolCounts.constructor, 2);
     assert.equal(toolCounts.toString, 1);
     assert.deepEqual({ ...toolCounts }, { constructor: 2, toString: 1 });
@@ -240,6 +241,31 @@ test('parseTranscript does not count sidechain tool_use entries in toolCounts', 
   await withTempDir(async (dir) => {
     const file = path.join(dir, 'main.jsonl');
     await writeJsonl(file, entries);
-    assert.deepEqual({ ...(await parseTranscript(file)).toolCounts }, { Bash: 1 });
+    assert.deepEqual({ ...(await parseTranscript(file, dir)).toolCounts }, { Bash: 1 });
+  });
+});
+
+test('parseTranscript keeps toolCounts, restarts and teammate idle notices across a resumed read', async () => {
+  await withTempDir(async (dir) => {
+    const file = path.join(dir, 'main.jsonl');
+    const start = '2026-01-01T00:00:00.000Z';
+    const later = '2026-01-01T00:10:00.000Z';
+    await writeJsonl(file, [
+      { ...toolUse('b1', 'Bash', { command: 'ls' }), timestamp: start },
+      { ...toolUse('bg', 'Agent', { description: 'x', name: 'helper', run_in_background: true }), timestamp: start },
+    ]);
+    const first = await parseTranscript(file, dir);
+    assert.deepEqual({ ...first.toolCounts }, { Bash: 1 });
+    assert.equal(first.agents[0].status, 'running');
+
+    // Appended after the cursor was saved: a restart ends the background agent.
+    const restart = { type: 'attachment', timestamp: later, attachment: { type: 'hook_success', hookName: 'SessionStart:resume' } };
+    const { appendFile } = await import('node:fs/promises');
+    await appendFile(file, JSON.stringify({ ...toolUse('b2', 'Bash', { command: 'ls' }), timestamp: later }) + '\n' + JSON.stringify(restart) + '\n');
+    const resumed = await parseTranscript(file, dir);
+    assert.deepEqual({ ...resumed.toolCounts }, { Bash: 2 });
+    assert.equal(Object.getPrototypeOf(resumed.toolCounts), null);
+    assert.equal(resumed.agents[0].status, 'completed');
+    assert.equal(resumed.agents[0].endTime?.toISOString(), later);
   });
 });

@@ -2,7 +2,6 @@
 // clock-relative activity, and sanitization. Every case renders through renderLines.
 import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { renderLines } from '../src/render/index.js';
@@ -17,6 +16,7 @@ const HOUR = 60 * MINUTE;
 const RED = '\x1b[31m';
 const YELLOW = '\x1b[33m';
 const BRIGHT_MAGENTA = '\x1b[95m';
+const BRIGHT_BLUE = '\x1b[94m';
 
 const plain = (s) => s.replace(/\x1b\[[0-?]*[ -/]*[@-~]/g, '').replace(/\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)/g, '');
 const ago = (ms) => new Date(NOW - ms);
@@ -68,7 +68,7 @@ test('scoped usage windows follow 5h and weekly, with the window length in compa
   const data = usage({ sevenDay: 85, scopedWindows: [fable()] });
   assert.equal(
     lines(ctx({ usageData: data }))[1],
-    'Context █████░░░░░ 45% │ Usage ███░░░░░░░ 25% (resets in 1h 30m) | Weekly █████████░ 85% (resets in 2d 2h) | Fable ██████░░░░ 60% (resets in 1d 6h)',
+    'Context █████░░░░░ 45% │ Usage 5h ███░░░░░░░ 25% (resets in 1h 30m) | Weekly █████████░ 85% (resets in 2d 2h) | Fable ██████░░░░ 60% (resets in 1d 6h)',
   );
   assert.equal(
     lines(ctx({ usageData: data, config: compact() }))[0],
@@ -108,6 +108,49 @@ test('below usageThreshold only a balance remains', () => {
   assert.equal(lines(ctx({ usageData: usage({ balanceLabel: '¥6.35' }), config }))[1], 'Context █████░░░░░ 45% │ Usage ¥6.35');
   assert.equal(lines(ctx({ usageData: usage({ balanceLabel: '¥6.35' }), config: compact(config) }))[0], '[Opus] █████░░░░░ 45% | my-project | ¥6.35');
   assert.equal(lines(ctx({ usageData: usage(), config: { display: { showUsage: false } } }))[1], 'Context █████░░░░░ 45%');
+});
+
+const usageColour = (percent, display = {}, extra = {}) => {
+  const data = usage({ fiveHour: percent, sevenDay: null });
+  return raw(ctx({ usageData: data, config: { display }, ...extra })).join('\n');
+};
+
+test('usage bands default to amber at 75 and red at 90', () => {
+  assert.ok(usageColour(74).includes(`${BRIGHT_BLUE}74%`));
+  assert.ok(usageColour(75).includes(`${BRIGHT_MAGENTA}75%`));
+  assert.ok(usageColour(89).includes(`${BRIGHT_MAGENTA}89%`));
+  assert.ok(usageColour(90).includes(`${RED}90%`));
+});
+
+test('usageWarningThreshold and usageCriticalThreshold move the usage bands', () => {
+  const display = { usageWarningThreshold: 70, usageCriticalThreshold: 85 };
+  assert.ok(usageColour(69, display).includes(`${BRIGHT_BLUE}69%`));
+  assert.ok(usageColour(70, display).includes(`${BRIGHT_MAGENTA}70%`));
+  assert.ok(usageColour(84, display).includes(`${BRIGHT_MAGENTA}84%`));
+  assert.ok(usageColour(85, display).includes(`${RED}85%`));
+  assert.ok(usageColour(80, display).includes(`${BRIGHT_MAGENTA}\u2588`), 'the bar follows the same bands');
+  assert.ok(usageColour(85, { ...display, usageCompact: true }).includes(`${RED}85%`));
+});
+
+test('a usage warning threshold at or above the critical one leaves no warning band', () => {
+  const display = { usageWarningThreshold: 90, usageCriticalThreshold: 80 };
+  assert.ok(usageColour(79, display).includes(`${BRIGHT_BLUE}79%`));
+  assert.ok(usageColour(80, display).includes(`${RED}80%`));
+  assert.ok(usageColour(95, display).includes(`${RED}95%`));
+});
+
+test('usage pace still raises the colour over custom usage thresholds', () => {
+  const data = usage({ fiveHour: 70, fiveHourResetAt: from(2.5 * HOUR), sevenDay: null });
+  const config = { display: { usagePace: true, usageWarningThreshold: 95, usageCriticalThreshold: 99 } };
+  assert.ok(raw(ctx({ usageData: data, config })).join('\n').includes(`${RED}70%`), 'projected over 100% stays red');
+});
+
+test('the memory line keeps its fixed bands under custom usage thresholds', () => {
+  const memory = { usedBytes: 8e9, totalBytes: 10e9, usedPercent: 80 };
+  const base = { lineLayout: 'expanded', display: { showMemoryUsage: true, showUsage: false } };
+  assert.ok(raw(ctx({ memoryUsage: memory, config: base })).join('\n').includes(`${BRIGHT_MAGENTA}80%`));
+  const custom = { ...base, display: { ...base.display, usageWarningThreshold: 85, usageCriticalThreshold: 95 } };
+  assert.ok(raw(ctx({ memoryUsage: memory, config: custom })).join('\n').includes(`${BRIGHT_MAGENTA}80%`));
 });
 
 test('weekly-only usage keeps its label in both layouts', () => {
@@ -177,6 +220,24 @@ test('project paths keep the configured trailing segments on POSIX and Windows',
   assert.equal(project('\\\\server\\share\\app', 'full'), '//server/share/app');
 });
 
+test('showLaunchDir prefixes the launch directory once the shown path no longer includes it', () => {
+  const project = (cwd, project_dir, pathLevels = 1, showLaunchDir = true) => (
+    lines(ctx({ stdin: { cwd, workspace: { project_dir } }, config: { pathLevels, display: { showLaunchDir } } }))[0].replace('[Opus] │ ', '')
+  );
+  assert.equal(project('/w/repo', '/w/repo'), 'repo');
+  assert.equal(project('/w/repo/src', '/w/repo'), 'repo › src');
+  assert.equal(project('/w/repo/src', '/w/repo', 2), 'repo/src');
+  assert.equal(project('/w/repo/src/lib', '/w/repo', 2), 'repo › src/lib');
+  assert.equal(project('/w/repo/src', '/w/repo', 'full'), '/w/repo/src');
+  assert.equal(project('/w/repox/src', '/w/repo', 2), 'repo › repox/src', 'compares whole segments');
+  assert.equal(project('/tmp', '/w/repo'), 'repo › tmp');
+  assert.equal(project('C:\\w\\repo\\src', 'C:\\w\\repo'), 'repo › src');
+  assert.equal(project('/w/repo/src', '/w/re\x1b[31mpo'), 'repo › src', 'sanitized');
+  assert.equal(project('/w/repo/src', ''), 'src');
+  assert.equal(project('/w/repo/src', '/'), 'src');
+  assert.equal(project('/w/repo/src', '/w/repo', 1, false), 'src');
+});
+
 test('the model badge keeps effort on the model and places the provider by showProvider', () => {
   const badge = (stdin, display = {}, transcript = {}) => lines(ctx({ stdin: { model: { display_name: 'Opus', id: 'opusplan' }, ...stdin }, transcript, config: { display } }))[0].split(' │ ')[0];
   const xhigh = { effort: { level: 'xhigh' } };
@@ -194,13 +255,28 @@ test('the advisor shows a readable model name or the override, capped', () => {
   assert.equal(advisor('claude-custom-x'), 'Advisor: custom-x');
   assert.equal(advisor('claude-opus-4-7', { advisorOverride: 'Reviewer' }), 'Advisor: Reviewer');
   assert.equal(advisor('x'.repeat(80)), `Advisor: ${'x'.repeat(64)}`);
+  assert.equal(advisor('claude-opus-4-7', { advisorOverride: 'A'.repeat(63) + '😀' + 'B' }), `Advisor: ${'A'.repeat(63)}`);
   assert.equal(advisor(undefined), 'my-project');
 });
 
 test('projectLineOrder moves keyed parts and keeps unlisted ones after them', () => {
   const config = { projectLineOrder: ['duration', 'project'], display: { showDuration: true, showSessionName: true, customLine: 'hi', customLinePosition: 'first' } };
   const stdin = { session_name: 'auth-fix', cost: { total_duration_ms: 5 * MINUTE } };
-  assert.equal(lines(ctx({ stdin, config }))[0], 'hi │ ⏱️  5m │ my-project │ [Opus] │ auth-fix');
+  assert.equal(lines(ctx({ stdin, config }))[0], 'hi │ ⏱ 5m │ my-project │ [Opus] │ auth-fix');
+});
+
+test('projectLineOrder keeps listed parts together around unkeyed ones (#877)', () => {
+  const config = compact({ projectLineOrder: ['model', 'duration', 'project'], display: { showDuration: true, showConfigCounts: true } });
+  const stdin = { cost: { total_duration_ms: 5 * MINUTE } };
+  const line = lines(ctx({ stdin, config, claudeMdCount: 1 }))[0];
+  assert.ok(line.includes('⏱ 5m | my-project'), line);
+});
+
+test('projectLineOrder can move the compactions count in the compact layout (#885)', () => {
+  const config = compact({ projectLineOrder: ['model', 'compactions'], display: { showCompactions: true, showDuration: true } });
+  const stdin = { cost: { total_duration_ms: 5 * MINUTE } };
+  const line = lines(ctx({ stdin, config, transcript: { compactionCount: 2 } }))[0];
+  assert.equal(line, '[Opus] █████░░░░░ 45% | Compactions: 2 | my-project | ⏱ 5m');
 });
 
 const gitStatus = { branch: 'main', isDirty: true, ahead: 3, behind: 1, lineDiff: { added: 12, deleted: 4 }, fileStats: { modified: 2, added: 1, deleted: 1, untracked: 3, trackedFiles: [] } };
@@ -212,6 +288,14 @@ test('git shows line diffs in expanded and file counts in compact', () => {
   assert.equal(lines(ctx({ gitStatus, stdin, config: compact(gitConfig) }))[0], '[Opus] █████░░░░░ 45% | my-project git:(main* ↑3 ↓1 !2 +1 ✘1 ?3) ⎇ feature-x');
   assert.ok(raw(ctx({ gitStatus, config: gitConfig }))[0].includes(`${RED}↑3`), 'at the critical threshold');
   assert.equal(lines(ctx({ gitStatus, config: { gitStatus: { enabled: false } } }))[0], '[Opus] │ my-project');
+});
+
+test('protectedBranches wraps a listed branch in 🚨, in the critical color (#902)', () => {
+  const config = { gitStatus: { protectedBranches: ['main', 'master'] } };
+  assert.equal(lines(ctx({ gitStatus, config }))[0], '[Opus] │ my-project git:(🚨main*🚨)');
+  assert.ok(raw(ctx({ gitStatus, config }))[0].includes(`${RED}🚨main*🚨`));
+  assert.equal(lines(ctx({ gitStatus: { ...gitStatus, branch: 'feat/x' }, config }))[0], '[Opus] │ my-project git:(feat/x*)');
+  assert.equal(lines(ctx({ gitStatus }))[0], '[Opus] │ my-project git:(main*)');
 });
 
 test('git branchOverflow wrap puts git in its own part', () => {
@@ -230,27 +314,29 @@ test('jj has its own toggle, a conflict marker, and no git-only details', () => 
   assert.equal(lines(ctx({ gitStatus: jj, config: { jjStatus: { enabled: true, showConflicts: false, showDirty: false } } }))[0], '[Opus] │ my-project jj:(main)');
 });
 
-test('the git files line lists the newest files first and hides below 60 columns', () => {
-  const cwd = mkdtempSync(path.join(tmpdir(), 'hud-files-'));
-  try {
-    const names = ['a.ts', 'b.ts', 'c.ts', 'd.ts', 'e.ts', 'f.ts', 'g.ts'];
-    names.forEach((name, index) => {
-      writeFileSync(path.join(cwd, name), '');
-      utimesSync(path.join(cwd, name), new Date(2026, 0, 1 + index), new Date(2026, 0, 1 + index));
-    });
-    const trackedFiles = [
-      ...names.map((name) => ({ basename: name, fullPath: name, type: 'modified', lineDiff: { added: 1, deleted: 0 } })),
-      { basename: 'outside.ts', fullPath: '../outside.ts', type: 'added' },
-    ];
-    const status = { ...gitStatus, fileStats: { ...gitStatus.fileStats, trackedFiles } };
-    const c = ctx({ gitStatus: status, stdin: { cwd }, config: gitConfig });
-    const files = raw(c, 120).at(-1);
-    assert.equal(plain(files), '~g.ts(+1)  ~f.ts(+1)  ~e.ts(+1)  ~d.ts(+1)  ~c.ts(+1)  ~b.ts(+1)  +2 more  ?3');
-    assert.ok(files.includes(`file://${cwd}/g.ts`));
-    assert.ok(!lines(c, 59).some((line) => line.includes('g.ts')));
-  } finally {
-    rmSync(cwd, { recursive: true, force: true });
-  }
+test("the git files line keeps git's order and hides below 60 columns", () => {
+  const cwd = path.join(tmpdir(), 'hud-files');
+  const names = ['a.ts', 'b.ts', 'c.ts', 'd.ts', 'e.ts', 'f.ts', 'g.ts'];
+  const trackedFiles = [
+    ...names.map((name) => ({ basename: name, fullPath: name, type: 'modified', lineDiff: { added: 1, deleted: 0 } })),
+    { basename: 'outside.ts', fullPath: '../outside.ts', type: 'added' },
+  ];
+  const status = { ...gitStatus, fileStats: { ...gitStatus.fileStats, trackedFiles } };
+  const c = ctx({ gitStatus: status, stdin: { cwd }, config: gitConfig });
+  const files = raw(c, 120).at(-1);
+  assert.equal(plain(files), '~a.ts(+1)  ~b.ts(+1)  ~c.ts(+1)  ~d.ts(+1)  ~e.ts(+1)  ~f.ts(+1)  +2 more  ?3');
+  assert.ok(files.includes(`file://${cwd}/a.ts`));
+  assert.ok(!lines(c, 59).some((line) => line.includes('a.ts')));
+});
+
+test('a running Bash target is cut from the start, not shortened like a path (#890)', () => {
+  const bash = (target) => ({ id: target, name: 'Bash', status: 'running', target, startTime: ago(MINUTE) });
+  const config = { display: { showTools: true } };
+  const shown = (target) => lines(ctx({ transcript: { tools: [bash(target)] }, config }))[2];
+  assert.equal(shown('git -C /home/me/project status'), '◐ Bash: git -C /home/me/p...');
+  assert.equal(shown('curl -s https://example.com/ap...'), '◐ Bash: curl -s https://e...');
+  assert.equal(shown('npm test -- --watch'), '◐ Bash: npm test -- --watch');
+  assert.equal(shown('echo \x1b[31mred\x1b[0m'), '◐ Bash: echo red');
 });
 
 test('showSeparators puts a rule before the first activity line, clamped to the width', () => {
@@ -306,6 +392,17 @@ test('agent model IDs shorten to family and version; others pass through', () =>
   assert.equal(model('claude-'), '◐ t (1s)');
 });
 
+test('agent effort shows next to the model only with showAgentEffort, in effortFormat', () => {
+  const agent = (fields) => ({ id: 'a', type: 'review', status: 'running', startTime: ago(SECOND), effort: 'medium', ...fields });
+  const line = (fields, display) => lines(ctx({ transcript: { agents: [agent(fields)] }, config: { display: { showAgents: true, ...display } } }))[2];
+  assert.equal(line({ model: 'claude-haiku-4-5' }, {}), '◐ review [haiku-4.5] (1s)');
+  assert.equal(line({ model: 'claude-haiku-4-5' }, { showAgentEffort: true }), '◐ review [haiku-4.5 ◔ medium] (1s)');
+  assert.equal(line({}, { showAgentEffort: true, effortFormat: 'symbol' }), '◐ review [◔] (1s)');
+  assert.equal(line({}, { showAgentEffort: true, effortFormat: 'text' }), '◐ review [medium] (1s)');
+  assert.equal(line({ effort: '\x1b[31mHIGH' }, { showAgentEffort: true }), '◐ review [◑ high] (1s)');
+  assert.equal(line({ effort: undefined }, { showAgentEffort: true }), '◐ review (1s)');
+});
+
 test('todos show the task in progress, or completion once every item is done', () => {
   const config = { display: { showTodos: true } };
   const todos = [{ content: 'Fix the bug', status: 'in_progress' }, { content: 'b', status: 'completed' }, { content: 'c', status: 'pending' }];
@@ -314,12 +411,43 @@ test('todos show the task in progress, or completion once every item is done', (
   assert.equal(lines(ctx({ transcript: { todos: [todos[1]] }, config }))[2], '✓ All todos complete (1/1)');
 });
 
+test('todo truncation does not leave half an emoji in the rendered line', () => {
+  const prefix = 'a'.repeat(46);
+  const transcript = { todos: [{ content: `${prefix}😀tail`, status: 'in_progress' }] };
+  const config = { display: { showTodos: true } };
+  assert.equal(lines(ctx({ transcript, config }))[2], `▸ ${prefix}... (0/1)`);
+});
+
+test('agent description truncation keeps joined emoji whole', () => {
+  const prefix = 'a'.repeat(34);
+  const transcript = { agents: [{ id: 'a', type: 'review', description: `${prefix}👩‍💻tail`, status: 'running', startTime: ago(SECOND) }] };
+  const config = { display: { showAgents: true } };
+  assert.equal(lines(ctx({ transcript, config }))[2], `◐ review: ${prefix}... (1s)`);
+});
+
+test('tool target and name truncation keep emoji whole', () => {
+  const tools = [
+    { id: '1', name: 'Edit', status: 'running', target: `${'a'.repeat(16)}😀.ts`, startTime: ago(SECOND) },
+    { id: '2', name: 'mcp__x__abc😀def', status: 'running', startTime: ago(SECOND) },
+  ];
+  const config = { display: { showTools: true, toolNameMaxLength: 5 } };
+  assert.equal(lines(ctx({ transcript: { tools }, config }))[2], `◐ Edit: ${'a'.repeat(16)}... | ◐ abc…`);
+});
+
 test('the environment line names failing MCP servers and respects environmentThreshold', () => {
   const counts = { claudeMdCount: 2, rulesCount: 3, mcpCount: 4, hooksCount: 1 };
   const transcript = { mcpErrors: ['github', 'linear', 'slack', 'notion'] };
   assert.equal(lines(ctx({ ...counts, transcript, config: { display: { showConfigCounts: true } } }))[2], '2 CLAUDE.md | 3 rules | 4 MCPs ⚠ github, linear, slack +1 | 1 hooks');
   assert.equal(lines(ctx({ claudeMdCount: 2, config: { display: { showConfigCounts: true, environmentThreshold: 5 } } })).length, 2);
   assert.equal(lines(ctx({ transcript: { mcpErrors: ['github'] }, config: { display: { showMcp: true } } }))[2], '⚠ github');
+});
+
+test('a failing MCP server name is cut on a grapheme boundary', () => {
+  const name = 'A'.repeat(63) + '😀' + 'B';
+  assert.equal(
+    lines(ctx({ transcript: { mcpErrors: [name] }, config: { display: { showMcp: true } } }))[2],
+    `⚠ ${'A'.repeat(63)}`,
+  );
 });
 
 test('the session time line shows the start date and how long ago the last reply was', () => {
@@ -336,6 +464,73 @@ test('Chinese labels translate the session token summary in both layouts', () =>
   const config = { display: { showSessionTokens: true } };
   assert.equal(lines(ctx({ transcript, config })).at(-1), '词元 23k (输入: 12k, 输出: 7k, 缓存: 4k)');
   assert.match(lines(ctx({ transcript, config: compact(config) }))[0], /\| 词元: 23k \(输入: 12k, 输出: 7k, 缓存: 4k\)$/);
+});
+
+test('the session token summary keeps its last line until elementOrder places it', () => {
+  const transcript = { sessionTokens: { inputTokens: 12345, outputTokens: 6789, cacheCreationTokens: 0, cacheReadTokens: 4321 } };
+  const tokens = 'Tokens 23k (in: 12k, out: 7k, cache: 4k)';
+  const show = { showSessionTokens: true };
+  assert.equal(lines(ctx({ transcript, config: { display: show } })).at(-1), tokens, 'the default order leaves it last');
+  assert.equal(lines(ctx({ transcript, config: { display: show, elementOrder: ['project', 'context'] } })).at(-1), tokens, 'so does an older custom order');
+
+  const merged = lines(ctx({
+    transcript,
+    config: { display: { ...show, mergeGroups: [['project', 'sessionTokens']] }, elementOrder: ['project', 'sessionTokens', 'context'] },
+  }));
+  assert.equal(merged.length, 2);
+  assert.match(merged[0], new RegExp(`my-project .*│ ${tokens.replace(/[()]/g, '\\$&')}$`));
+  assert.match(merged[1], /^Context/);
+
+  const placed = { display: show, elementOrder: ['sessionTokens', 'project'] };
+  assert.equal(lines(ctx({ transcript, config: placed }))[0], tokens);
+  assert.deepEqual(lines(ctx({ transcript, config: { ...placed, display: {} } })).length, 1, 'placed but turned off draws nothing');
+});
+
+test('the last turn tokens show beside the session summary or on their own', () => {
+  const transcript = {
+    sessionTokens: { inputTokens: 12345, outputTokens: 6789, cacheCreationTokens: 0, cacheReadTokens: 4321 },
+    lastTurnTokens: { inputTokens: 2, outputTokens: 4, cacheCreationTokens: 1663, cacheReadTokens: 49508 },
+  };
+  const both = { display: { showSessionTokens: true, showLastTurnTokens: true } };
+  assert.equal(lines(ctx({ transcript, config: both })).at(-1), 'Tokens 23k (in: 12k, out: 7k, cache: 4k) │ Last turn 51k');
+  assert.match(lines(ctx({ transcript, config: compact(both) }))[0], /\| tok: 23k \(in: 12k, out: 7k, cache: 4k\) │ Last turn 51k$/);
+  assert.equal(lines(ctx({ transcript, config: { display: { showLastTurnTokens: true } } })).at(-1), 'Last turn 51k');
+  assert.equal(lines(ctx({ transcript, config: { display: {} } })).length, 2, 'off by default');
+  const empty = { ...transcript, lastTurnTokens: { inputTokens: 0, outputTokens: 0, cacheCreationTokens: 0, cacheReadTokens: 0 } };
+  assert.equal(lines(ctx({ transcript: empty, config: { display: { showLastTurnTokens: true } } })).length, 2, 'hidden before the first response');
+});
+
+test('the compactions count keeps its last line until elementOrder places it', () => {
+  const transcript = { compactionCount: 2 };
+  const show = { showCompactions: true };
+  assert.equal(lines(ctx({ transcript, config: { display: show } })).at(-1), 'Compactions: 2', 'the default order leaves it last');
+  assert.equal(lines(ctx({ transcript, config: { display: show, elementOrder: ['project', 'context'] } })).at(-1), 'Compactions: 2', 'so does an older custom order');
+
+  const merged = lines(ctx({
+    transcript,
+    config: { display: { ...show, mergeGroups: [['context', 'compactions']] }, elementOrder: ['project', 'context', 'compactions'] },
+  }));
+  assert.equal(merged.length, 2);
+  assert.match(merged[1], /^Context .*│ Compactions: 2$/);
+
+  const placed = { display: show, elementOrder: ['compactions', 'project'] };
+  assert.equal(lines(ctx({ transcript, config: placed }))[0], 'Compactions: 2');
+  assert.equal(lines(ctx({ transcript: {}, config: placed })).length, 1, 'no compaction yet draws nothing');
+  assert.equal(lines(ctx({ transcript, config: { ...placed, display: {} } })).length, 1, 'placed but turned off draws nothing');
+});
+
+test('cost keeps its first-line spot until elementOrder places it', () => {
+  const stdin = { cost: { total_cost_usd: 1.2345 } };
+  const show = { showCost: true };
+  assert.match(lines(ctx({ stdin, config: { display: show } }))[0], /│ Cost \$1\.23$/, 'the default order keeps it on the first line');
+  assert.match(lines(ctx({ stdin, config: { display: show, elementOrder: ['project', 'context'] } }))[0], /│ Cost \$1\.23$/, 'so does an older custom order');
+
+  const placed = { display: show, elementOrder: ['project', 'cost', 'context'] };
+  const [first, cost, context] = lines(ctx({ stdin, config: placed }));
+  assert.doesNotMatch(first, /Cost/);
+  assert.equal(cost, 'Cost $1.23');
+  assert.match(context, /^Context/);
+  assert.deepEqual(lines(ctx({ stdin, config: { ...placed, display: {} } })).length, 2, 'placed but turned off draws nothing');
 });
 
 test('wrap width: columns, then maxWidth, and forceMaxWidth overrides columns', () => {
