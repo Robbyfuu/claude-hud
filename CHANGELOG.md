@@ -16,13 +16,90 @@ All notable changes to Claude HUD will be documented in this file.
 - The `panel` cache row shows prompt-cache misses and the tokens they rewrote (`3✗ 284k`). (Fork only.)
 - The `panel` model row shows the time spent on the model API (`API 7m`) from one minute. (Fork only.)
 
+### Changed
+- Merged upstream v0.11.0 through v0.14.2. The transcript parser's saved cursor (upstream #817) also keeps the fork's tool counts, restart times and teammate idle notices, so a resumed read still ends dead background agents and counts tools. Upstream's `CLAUDE_CODE_PLUGIN_CACHE_DIR` launcher fix (#838) is ported to the fork's Bun setup command; re-run `/claude-hud:setup` if you set that variable. (Fork only.)
+
 ### Fixed
-- A folder name containing ` │ ` no longer leaves the project link open over the rest of the HUD when line 1 wraps.
 - Teammate idle notifications are scanned linearly, so a message with many unclosed `<teammate-message` openers no longer stalls the parser. (Fork only.)
+
+### Security
+- Git status never reaches the network, so a partial clone's automatic fetch can no longer run a command from the repository's own config, and the HUD skips git for a repo whose filter driver names can't be switched off. Ported to the fork's `src/git.ts` from upstream 0.15.0's collector (#854; GHSA-f7gq-pcm8-rxr4, GHSA-25hg-g83m-4w35). (Fork only.)
+
+## [0.14.2] - 2026-11-02
+
+### Fixed
+- The HUD now finds the plugin when `CLAUDE_CODE_PLUGIN_CACHE_DIR` moves Claude Code's plugin folder. Before, the status line was empty or ran an old install left in the default location. If you set this variable, run `/claude-hud:setup` again once to refresh the launcher it copied (#838).
+
+## [0.14.1] - 2026-10-31
+
+### Fixed
+- On Windows, Ctrl+click on the project name or a changed file now opens paths with non-ASCII characters, such as `D:\桌面\project`. Windows decoded the percent-encoded link with the system code page and opened nothing (#839, #840).
+
+## [0.14.0] - 2026-10-30
+
+### Added
+- `display.showLaunchDir` option. Once Claude moves deeper than `pathLevels` shows, the project path starts with the directory Claude Code was launched in, e.g. `my-repo › src`. Off by default (#835, #836).
+
+## [0.13.1] - 2026-10-26
+
+### Fixed
+- Session names, the Claude Code version, output style, effort, model and advisor names, the advisor override, scoped usage labels, failing MCP server names, the auth user, and jj labels no longer cut an emoji or flag in half when they hit their length cap (#830).
+
+## [0.13.0] - 2026-10-24
+
+### Added
+- `cost` can now be placed in `elementOrder`. Listed there, the cost segment leaves the first line and becomes its own element, so a `display.mergeGroups` group can show it beside context and usage. Left out (the default), it stays on the first line as before (#827, #828).
+
+### Fixed
+- Tasks deleted with `TaskUpdate` no longer count toward todo progress (#826).
+
+## [0.12.1] - 2026-10-21
+
+### Fixed
+- Recent Claude Code versions log `api-request-blob` lines that repeat earlier tool calls. These no longer make finished tools show as running, count tasks twice, or reset agents to `(<1s)` (#820, #821).
+- Truncated labels (todos, agent descriptions, tool names, file paths, skill and MCP names, added dirs, `--extra-cmd` and external usage labels) no longer cut an emoji or accented letter in half (#822, #823).
+
+## [0.12.0] - 2026-10-19
+
+### Added
+- `display.showAgentEffort` option to show each subagent's reasoning effort next to its model in the agents line, e.g. `◐ code-reviewer [haiku-4.5 ◔ medium]`, read from the subagent's own transcript (#815).
+
+### Fixed
+- Options that read the transcript (tools, agents, todos, config counts, session tokens, and others) no longer reread the whole file on every render. Each run picks up where the last left off, so a long session's HUD no longer slows down and then disappears once the transcript reaches hundreds of MB (#816).
+
+## [0.11.3] - 2026-10-16
+
+### Fixed
+- Background agents whose completion notice is logged as a queued command (seen in forked or resumed sessions) no longer stay `◐` running after they finish (#810).
+
+## [0.11.2] - 2026-10-13
+
+### Fixed
+- The context bar no longer drops to 0% mid-response behind gateways that write all-zero usage for thinking blocks; it keeps the last real size (#809).
+
+## [0.11.1] - 2026-10-12
+
+### Security
+- Git status no longer runs commands that a repository's own config names. A directory whose `.git/config` (or a file it includes, or a submodule's config) set `core.fsmonitor` or a filter driver could run any command as you on every render ([GHSA-fq7j-8hxj-jfqh](https://github.com/jarrodwatts/claude-hud/security/advisories/GHSA-fq7j-8hxj-jfqh)). Filters from your global or system config, such as git-lfs, still run.
+
+### Changed
+- Uncommitted changes inside a submodule no longer mark the repository dirty; a submodule moved to a new commit still does.
+
+## [0.11.0] - 2026-10-12
+
+### Added
+- A `sessionTokens` element, so `elementOrder`, `display.mergeGroups`, and `display.rightAlign` can place the `display.showSessionTokens` summary, for example on the first line. It isn't in the default order: left out, the summary keeps its own last line (#808).
+
+### Fixed
+- Fork agents whose completion notice has no `<tool-use-id>` no longer stay `◐` running after they finish (#798, #799).
+- Input that stalls partway through stdin no longer keeps the HUD waiting until Claude Code closes the pipe (#801, #805).
+- Two sessions updating the daily and weekly cost ledger at the same moment no longer drop one session's baseline (#800, #802).
+- Line diffs come from `git diff-index`, which never writes the index, so a timed-out render can't leave `.git/index.lock` behind. `--no-optional-locks` didn't stop `git diff` from writing it (#807).
+- A folder name containing ` │ ` no longer leaves the project link open over the rest of the HUD when line 1 wraps.
 
 ## [0.10.0] - 2026-10-01
 
-This release is a rewrite for simplicity, with the same options in about half the source and a quarter of the test code. It needs Claude Code v2.1.260 or later.
+This release is a rewrite for simplicity, with the same options (except `display.showDiskUsage`, below) in about half the source and a quarter of the test code. It needs Claude Code v2.1.260 or later.
 
 ### Changed
 - Bun-only toolchain and runtime: no dist/ build, tests run with bun test, setup requires Bun (Windows via WSL). Statusline commands that point at dist/index.js must re-run /claude-hud:setup.
@@ -42,6 +119,9 @@ This release is a rewrite for simplicity, with the same options in about half th
 - The `es` locale is kept. (Fork only.)
 - Config counts (CLAUDE.md, rules, MCP, hooks) are always gathered for the `panel` layout, whose environment box always shows them. (Fork only.)
 - `/claude-hud:configure` offers the `panel` layout and the Spanish language, so reconfiguring no longer drops them. (Fork only.)
+
+### Removed
+- `display.showDiskUsage`. OS gauges are out of scope; show free disk space with `--extra-cmd` instead. Unknown config keys are ignored, so a config that still sets it keeps working without the segment (#796).
 
 ### Fixed
 - Panel: a non-string subagent type or a `null` content block in a transcript no longer blanks the whole HUD with an error. (Fork only.)

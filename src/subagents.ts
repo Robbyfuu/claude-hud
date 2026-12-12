@@ -553,7 +553,7 @@ export async function readSubagentTokenTotals(transcriptPath: string): Promise<S
     if (stat && hit && hit.size === stat.size && hit.mtimeMs === stat.mtimeMs && !suspect(hit.tokens)) {
       tokens = hit.tokens;
     } else {
-      tokens = (await parseTranscript(file)).sessionTokens;
+      tokens = (await parseTranscript(file, getHomeDir())).sessionTokens;
     }
     if (!tokens) continue;
     if (stat && !suspect(tokens)) next[name] = { size: stat.size, mtimeMs: stat.mtimeMs, tokens };

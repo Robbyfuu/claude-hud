@@ -16,6 +16,8 @@ export function createGitEnvironment(base: NodeJS.ProcessEnv = process.env): Nod
     GIT_OPTIONAL_LOCKS: '0',
     GIT_TERMINAL_PROMPT: '0',
     GCM_INTERACTIVE: 'Never',
+    // A partial clone fetches missing blobs on its own, through the repo's own transport config.
+    GIT_NO_LAZY_FETCH: '1',
   };
 }
 

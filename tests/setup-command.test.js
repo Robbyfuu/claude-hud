@@ -52,3 +52,14 @@ test('setup gates Windows before Step 0', async () => {
     'the Windows/WSL gate must appear before Step 0',
   );
 });
+
+test('setup finds installs under CLAUDE_CODE_PLUGIN_CACHE_DIR when it is set (#838)', async () => {
+  const setup = await readFile(new URL('../commands/setup.md', import.meta.url), 'utf8');
+  const commands = setup.split('\n').filter((line) => line.includes('exec "{RUNTIME_PATH}"'));
+
+  assert.ok(commands.length > 0, 'no statusLine command found');
+  for (const command of commands) {
+    // Claude Code moves the whole plugins root there, with the cache in its cache/ subdirectory.
+    assert.match(command, /"\$\{CLAUDE_CODE_PLUGIN_CACHE_DIR:-\$\{CLAUDE_CONFIG_DIR:-\$HOME\/\.claude\}\/plugins\}"\/cache\//, command);
+  }
+});
