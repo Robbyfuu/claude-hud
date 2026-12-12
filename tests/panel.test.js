@@ -345,6 +345,20 @@ test('renderPanel ignores pace when display.usagePace is off', () => {
   }
 });
 
+test('renderPanel colors usage by display.usageWarningThreshold and usageCriticalThreshold (#910)', () => {
+  setLanguage('en');
+  const NOW = Date.now();
+  const usage = { fiveHour: 72, sevenDay: 86, fiveHourResetAt: new Date(NOW + 4 * 3600_000), sevenDayResetAt: new Date(NOW + 3 * 86_400_000) };
+  // Defaults (75/90): 72% keeps the row's own color and 86% is amber.
+  const plain = paceCtx(usage, NOW, {});
+  assert.ok(!usageLine(plain, NOW, '5 hours').includes(`${AMBER}m72%`));
+  assert.ok(usageLine(plain, NOW, 'weekly').includes(`\x1b[1;${AMBER}m86%`));
+  // 70/85: 72% turns amber and 86% red.
+  const sooner = paceCtx(usage, NOW, { usageWarningThreshold: 70, usageCriticalThreshold: 85 });
+  assert.ok(usageLine(sooner, NOW, '5 hours').includes(`\x1b[1;${AMBER}m72%`), stripAnsi(usageLine(sooner, NOW, '5 hours')));
+  assert.ok(usageLine(sooner, NOW, 'weekly').includes(`\x1b[1;${RED}m86%`), stripAnsi(usageLine(sooner, NOW, 'weekly')));
+});
+
 test('renderPanel grades the weekly pace against the 7-day window', () => {
   setLanguage('en');
   const NOW = Date.now();
