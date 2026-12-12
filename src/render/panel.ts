@@ -9,7 +9,7 @@ import { selectPanelAgents } from '../panel-agents.js';
 import { FIVE_HOUR_WINDOW_MS, SEVEN_DAY_WINDOW_MS, getUsagePace, isPaceAlert } from '../usage-pace.js';
 import { shortModel } from './activity.js';
 import { sliceToWidth, textWidth } from './ansi.js';
-import { RESET } from './colors.js';
+import { RESET, quotaThresholds, type QuotaThresholds } from './colors.js';
 import { contextUsage } from './derive.js';
 import type { Frame } from './frame.js';
 import { formatResetTime, wallClock } from './time.js';
@@ -194,9 +194,10 @@ function formatWeeklyReset(resetAt: Date | null, now: number): string {
   return `${weekday} ${time}`;
 }
 
-function quotaColor(percent: number, base: string): string {
-  if (percent >= 90) return PALETTE.red;
-  if (percent >= 75) return PALETTE.amber;
+// Bands follow display.usageWarningThreshold / usageCriticalThreshold (#910), like the line layouts.
+function quotaColor(percent: number, base: string, thresholds?: QuotaThresholds): string {
+  if (percent >= (thresholds?.critical ?? 90)) return PALETTE.red;
+  if (percent >= (thresholds?.warning ?? 75)) return PALETTE.amber;
   return base;
 }
 
@@ -411,7 +412,7 @@ function usageRows(f: Frame, innerWidth: number): Line[] {
     if (typeof value !== 'number') return row(name, empty(), s('—', PALETTE.dim), []);
     const pct = Math.round(Math.min(100, Math.max(0, value)));
     const pace = paceOn ? getUsagePace(value, resetAt, windowMs, f.now) : null;
-    const band = quotaColor(pct, base);
+    const band = quotaColor(pct, base, quotaThresholds(f.config?.display));
     // Pace only raises the band's color: red stays red under a warning pace.
     const color = pace === 'critical' ? PALETTE.red : pace === 'warning' && band !== PALETTE.red ? PALETTE.amber : band;
     // At 100% the window is spent, and in CJK mode `100%▲` would be truncated to an ellipsis.

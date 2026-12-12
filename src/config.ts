@@ -382,14 +382,14 @@ const names = (known: readonly unknown[], nonEmpty: boolean): Rule => (value, fa
 };
 
 // Branch names, each trimmed and kept once; anything else is dropped.
-const branchNames = rule('a list of branch names', (value, fallback) => {
+const branchNames: Rule = (value, fallback) => {
   if (!Array.isArray(value)) return fallback;
   const kept = value
     .filter((item): item is string => typeof item === 'string')
     .map(item => truncateString(sanitizeDisplayText(item).trim(), 100, ''))
     .filter(Boolean);
   return [...new Set(kept)].slice(0, 20);
-}, true);
+};
 
 // Groups need two or more known elements, and an element joins at most one group.
 const mergeGroups: Rule = (value, fallback) => {
