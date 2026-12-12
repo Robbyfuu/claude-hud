@@ -48,8 +48,10 @@ test('the CLI renders stdin, stays silent when disabled, and reports bad input',
   assert.match(empty.stdout, /\[claude-hud\] Initializing/);
 });
 
-// #857: a rule linked from outside the read grants can't be stat'ed in the cage.
-test('a rule linked from outside the grants skips only itself', {
+// #857 (upstream): in upstream's cage a rule linked from outside the read grants
+// can't be stat'ed and is skipped alone. This fork has no cage, so the linked rule
+// is read and counted like the plain files after it.
+test('a rule linked from elsewhere is counted with the files after it', {
   skip: process.platform === 'win32' ? 'symlinks need privileges on Windows' : false,
 }, async () => {
   const base = await realpath(await mkdtemp(path.join(tmpdir(), 'hud-rules-')));
@@ -61,7 +63,7 @@ test('a rule linked from outside the grants skips only itself', {
     await mkdir(path.join(base, 'proj'));
     await writeFile(path.join(cfg, 'plugins', 'claude-hud', 'config.json'), '{"display":{"showConfigCounts":true}}');
     await writeFile(path.join(base, 'elsewhere', 'a.md'), 'pack\n');
-    // Named to sort first, so a denied link used to end the count before the plain files.
+    // Named to sort first, so a failing link used to end the count before the plain files.
     await symlink(path.join(base, 'elsewhere', 'a.md'), path.join(cfg, 'rules', 'a.md'));
     for (const name of ['b', 'c', 'd']) await writeFile(path.join(cfg, 'rules', `${name}.md`), `${name}\n`);
 
@@ -71,7 +73,7 @@ test('a rule linked from outside the grants skips only itself', {
       env: { PATH: process.env.PATH, HOME: base, CLAUDE_CONFIG_DIR: cfg, COLUMNS: '120' },
     });
     assert.equal(result.status, 0, result.stderr);
-    assert.match(result.stdout.replace(/\x1b\[[0-9;]*m/g, ''), /\b3 rules\b/);
+    assert.match(result.stdout.replace(/\x1b\[[0-9;]*m/g, ''), /\b4 rules\b/);
   } finally {
     await rm(base, { recursive: true, force: true });
   }
